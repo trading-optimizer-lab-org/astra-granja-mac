@@ -1,0 +1,80 @@
+name: Granja Mac — Evaluación GGUF en paralelo
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo_modelo:
+        description: "Repo HuggingFace con GGUF (<= 4.5 GB, ej. unsloth/Inkling-2-Mini-GGUF)"
+        required: true
+        default: "unsloth/Inkling-2-Mini-GGUF"
+      patron_gguf:
+        description: "Patrón del archivo GGUF"
+        required: true
+        default: "UD-Q4_K_M|UD-Q4_K"
+      modo:
+        description: "Modo de evaluación"
+        type: choice
+        options: [corto, directa, dificultad]
+        default: corto
+      n_preguntas:
+        description: "Número de preguntas MMLU-Pro (máx. 2000; nunca toca [6000:6400])"
+        required: true
+        default: "200"
+      esfuerzo:
+        description: "reasoning_effort (0.0 a 1.0)"
+        required: true
+        default: "0.1"
+      max_fichas:
+        description: "Tope de fichas en modo corto"
+        required: true
+        default: "200"
+
+jobs:
+  evalua:
+    runs-on: macos-15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        trozo: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias mínimas
+        run: pip install -q datasets==3.6.0 huggingface_hub==0.36.2
+      - name: Evaluar trozo ${{ matrix.trozo }}/20 en Metal
+        run: |
+          python granja_mac/evalua_trozo.py \
+            --repo "${{ inputs.repo_modelo }}" \
+            --patron "${{ inputs.patron_gguf }}" \
+            --modo "${{ inputs.modo }}" \
+            --n "${{ inputs.n_preguntas }}" \
+            --trozo "${{ matrix.trozo }}" \
+            --de 20 \
+            --esfuerzo "${{ inputs.esfuerzo }}" \
+            --max_fichas "${{ inputs.max_fichas }}" \
+            --salida "trozo_${{ matrix.trozo }}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trozo-${{ matrix.trozo }}
+          path: trozo_${{ matrix.trozo }}.json
+          retention-days: 7
+
+  junta:
+    needs: evalua
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: trozos
+      - name: Juntar trozos y sacar resumen
+        run: python granja_mac/junta_trozos.py trozos resultado_final.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resultado-final
+          path: resultado_final.json
+          retention-days: 30
