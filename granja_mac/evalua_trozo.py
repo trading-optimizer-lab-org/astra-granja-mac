@@ -34,15 +34,23 @@ def sonda(texto):
 
 def instala_llama(carpeta, libera):
     os.makedirs(carpeta, exist_ok=True)
-    # Binario oficial macOS arm64 con aceleracion Metal integrada
-    url = f"https://github.com/ggml-org/llama.cpp/releases/download/{libera}/llama-{libera}-bin-macos-arm64.tar.gz"
+    if sys.platform == "darwin":
+        arch = f"llama-{libera}-bin-macos-arm64.tar.gz"
+    else:
+        arch = f"llama-{libera}-bin-ubuntu-x64.tar.gz"
+    url = f"https://github.com/ggml-org/llama.cpp/releases/download/{libera}/{arch}"
     tgz = os.path.join(carpeta, "llama.tar.gz")
     subprocess.run(["curl", "-sfL", "-o", tgz, url], check=True)
     subprocess.run(["tar", "xzf", tgz, "-C", carpeta], check=True)
+    srv, casas = None, set()
     for raiz, _, fs in os.walk(carpeta):
         if "llama-server" in fs:
-            return os.path.join(raiz, "llama-server")
-    raise RuntimeError("No se encontro llama-server tras descomprimir")
+            srv = os.path.join(raiz, "llama-server")
+        if any(".so" in f or ".dylib" in f for f in fs):
+            casas.add(raiz)
+    if not srv:
+        raise RuntimeError("No se encontro llama-server tras descomprimir")
+    return srv, ":".join(sorted(casas))
 
 
 def baja_gguf(repo, patron):
@@ -76,13 +84,17 @@ def main():
     assert 1 <= args.n <= 2000, "Seguridad: n fuera de rango permitido (nunca toca [6000:6400])"
     t0 = time.time()
 
-    srv_bin = instala_llama("/tmp/llama_mac", args.libera)
+    srv_bin, lib_path = instala_llama("/tmp/llama_bin", args.libera)
     modelo, base = baja_gguf(args.repo, args.patron)
     print(f"Modelo listo: {base} ({time.time()-t0:.0f}s)", flush=True)
 
+    env = dict(os.environ)
+    if lib_path:
+        env["LD_LIBRARY_PATH"] = lib_path + ":" + env.get("LD_LIBRARY_PATH", "")
+    extra = ["-ngl", "99"] if sys.platform == "darwin" else ["-ngl", "0", "-t", str(os.cpu_count() or 4)]
     p = subprocess.Popen(
-        [srv_bin, "-m", modelo, "--port", "8093", "--jinja", "-c", "4096", "-np", "1", "-ngl", "99"],
-        stdout=open("/tmp/llama_srv.log", "w"), stderr=subprocess.STDOUT
+        [srv_bin, "-m", modelo, "--port", "8093", "--jinja", "-c", "4096", "-np", "1", *extra],
+        env=env, stdout=open("/tmp/llama_srv.log", "w"), stderr=subprocess.STDOUT
     )
     try:
         for _ in range(180):

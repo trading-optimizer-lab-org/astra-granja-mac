@@ -31,7 +31,7 @@ on:
 
 jobs:
   evalua:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -44,7 +44,7 @@ jobs:
           python-version: "3.12"
       - name: Instalar dependencias mínimas
         run: pip install -q datasets==3.6.0 huggingface_hub==0.36.2
-      - name: Evaluar trozo ${{ matrix.trozo }}/20 en Metal
+      - name: Evaluar trozo ${{ matrix.trozo }}/20 en Ubuntu 16 GB
         run: |
           python granja_mac/evalua_trozo.py \
             --repo "${{ inputs.repo_modelo }}" \
