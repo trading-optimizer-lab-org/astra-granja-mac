@@ -1,10 +1,10 @@
-name: Granja Mac — Evaluación GGUF en paralelo
+name: Granja Ubuntu 0€ — Evaluación GGUF en paralelo (hasta 100 máquinas)
 
 on:
   workflow_dispatch:
     inputs:
       repo_modelo:
-        description: "Repo HuggingFace con GGUF (<= 4.5 GB, ej. unsloth/Inkling-2-Mini-GGUF)"
+        description: "Repo HuggingFace con GGUF (<= 10 GB, ej. unsloth/Inkling-2-Mini-GGUF)"
         required: true
         default: "unsloth/Inkling-2-Mini-GGUF"
       patron_gguf:
@@ -20,6 +20,11 @@ on:
         description: "Número de preguntas MMLU-Pro (máx. 2000; nunca toca [6000:6400])"
         required: true
         default: "200"
+      n_maquinas:
+        description: "Número de máquinas Ubuntu en paralelo (20, 40, 50, 60 o 100)"
+        type: choice
+        options: ["20", "40", "50", "60", "100"]
+        default: "50"
       esfuerzo:
         description: "reasoning_effort (0.0 a 1.0)"
         required: true
@@ -30,13 +35,25 @@ on:
         default: "200"
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      trozos: ${{ steps.gen.outputs.trozos }}
+    steps:
+      - id: gen
+        run: |
+          python3 -c 'import json, os; n=int(os.environ["N"]); print("trozos=" + json.dumps(list(range(n))))' >> "$GITHUB_OUTPUT"
+        env:
+          N: ${{ inputs.n_maquinas }}
+
   evalua:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        trozo: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        trozo: ${{ fromJson(needs.plan.outputs.trozos) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,7 +61,7 @@ jobs:
           python-version: "3.12"
       - name: Instalar dependencias mínimas
         run: pip install -q datasets==3.6.0 huggingface_hub==0.36.2
-      - name: Evaluar trozo ${{ matrix.trozo }}/20 en Ubuntu 16 GB
+      - name: Evaluar trozo ${{ matrix.trozo }}/${{ inputs.n_maquinas }} en Ubuntu 16 GB
         run: |
           python granja_mac/evalua_trozo.py \
             --repo "${{ inputs.repo_modelo }}" \
@@ -52,7 +69,7 @@ jobs:
             --modo "${{ inputs.modo }}" \
             --n "${{ inputs.n_preguntas }}" \
             --trozo "${{ matrix.trozo }}" \
-            --de 20 \
+            --de "${{ inputs.n_maquinas }}" \
             --esfuerzo "${{ inputs.esfuerzo }}" \
             --max_fichas "${{ inputs.max_fichas }}" \
             --salida "trozo_${{ matrix.trozo }}.json"
